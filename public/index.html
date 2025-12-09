@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Financial Metrics Dashboard</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Chart.js CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 20px; }
+    h1 { margin-bottom: 0.5rem; }
+    .container { max-width: 1200px; margin: 0 auto; }
+    .row { display: flex; flex-wrap: wrap; gap: 20px; }
+    .card {
+      flex: 1 1 45%;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      padding: 16px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+      background: #fff;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 12px;
+      font-size: 0.9rem;
+    }
+    th, td {
+      border: 1px solid #eee;
+      padding: 6px 8px;
+      text-align: right;
+    }
+    th { background: #f8f8f8; }
+    th:first-child, td:first-child { text-align: left; }
+    .explainer {
+      margin-top: 40px;
+      border-top: 1px solid #ddd;
+      padding-top: 20px;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Financial Metrics Dashboard</h1>
+    <p>Select a company to explore key profitability, liquidity and growth metrics.</p>
+
+    <label for="companySelect">Company:</label>
+    <select id="companySelect"></select>
+
+    <div class="row">
+      <div class="card">
+        <h2>Metrics Table</h2>
+        <div id="tableContainer"></div>
+      </div>
+      <div class="card">
+        <h2>Profitability (Margins %)</h2>
+        <canvas id="profitChart"></canvas>
+      </div>
+      <div class="card">
+        <h2>Liquidity Ratios</h2>
+        <canvas id="liquidityChart"></canvas>
+      </div>
+      <div class="card">
+        <h2>Growth (YoY %)</h2>
+        <canvas id="growthChart"></canvas>
+      </div>
+    </div>
+
+    <div class="explainer">
+      <h2>How I would productionize this pipeline</h2>
+      <div id="explainerContent"></div>
+    </div>
+  </div>
+
+  <script>
+    const companySelect = document.getElementById('companySelect');
+    const tableContainer = document.getElementById('tableContainer');
+
+    let profitChart, liquidityChart, growthChart;
+
+    // 🌟 Human-friendly labels for metrics
+    const METRIC_LABELS = {
+      year: "Year",
+      gross_margin_pct: "Gross Margin (%)",
+      operating_margin_pct: "Operating Margin (%)",
+      net_margin_pct: "Net Margin (%)",
+      current_ratio: "Current Ratio",
+      quick_ratio: "Quick Ratio",
+      revenue_yoy_pct: "Revenue YoY (%)",
+      net_income_yoy_pct: "Net Income YoY (%)"
+    };
+
+    async function fetchJSON(url) {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error('Request failed');
+      return res.json();
+    }
+
+    async function loadCompanies() {
+      const companies = await fetchJSON('/api/companies');
+      companies.forEach((c) => {
+        const opt = document.createElement('option');
+        opt.value = c.id;
+        opt.textContent = `${c.symbol} — ${c.name}`;
+        companySelect.appendChild(opt);
+      });
+      if (companies.length > 0) {
+        loadMetrics(companies[0].id);
+      }
+    }
+
+    async function loadMetrics(companyId) {
+      const metricsByYear = await fetchJSON(`/api/metrics/${companyId}`);
+      renderTable(metricsByYear);
+      renderCharts(metricsByYear);
+    }
+
+    // Table now shows human-friendly metric names
+    function renderTable(metricsByYear) {
+      const years = Object.keys(metricsByYear).sort();
+      if (years.length === 0) {
+        tableContainer.innerHTML = '<p>No metrics available.</p>';
+        return;
+      }
+
+      const metricNames = new Set();
+      years.forEach((y) => {
+        Object.keys(metricsByYear[y]).forEach((m) => metricNames.add(m));
+      });
+
+      const metrics = Array.from(metricNames).sort();
+
+      let html = '<table><thead><tr><th>Year</th>';
+      metrics.forEach((m) => {
+        const label = METRIC_LABELS[m] || m;
+        html += `<th>${label}</th>`;
+      });
+      html += '</tr></thead><tbody>';
+
+      years.forEach((y) => {
+        html += `<tr><td>${y}</td>`;
+        metrics.forEach((m) => {
+          const val = metricsByYear[y][m];
+          html += `<td>${val !== undefined ? val.toFixed(2) : ''}</td>`;
+        });
+        html += '</tr>';
+      });
+
+      html += '</tbody></table>';
+      tableContainer.innerHTML = html;
+    }
+
+    function renderCharts(metricsByYear) {
+      const years = Object.keys(metricsByYear).sort();
+      const labels = years;
+
+      const grossMargin = years.map((y) => metricsByYear[y].gross_margin_pct ?? null);
+      const opMargin = years.map((y) => metricsByYear[y].operating_margin_pct ?? null);
+      const netMargin = years.map((y) => metricsByYear[y].net_margin_pct ?? null);
+
+      const currentRatio = years.map((y) => metricsByYear[y].current_ratio ?? null);
+      const quickRatio = years.map((y) => metricsByYear[y].quick_ratio ?? null);
+
+      const revYoY = years.map((y) => metricsByYear[y].revenue_yoy_pct ?? null);
+      const niYoY = years.map((y) => metricsByYear[y].net_income_yoy_pct ?? null);
+
+      [profitChart, liquidityChart, growthChart].forEach((chart) => {
+        if (chart) chart.destroy();
+      });
+
+      const profitCtx = document.getElementById('profitChart').getContext('2d');
+      profitChart = new Chart(profitCtx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            { label: 'Gross Margin %', data: grossMargin },
+            { label: 'Operating Margin %', data: opMargin },
+            { label: 'Net Margin %', data: netMargin },
+          ],
+        },
+      });
+
+      const liquidityCtx = document.getElementById('liquidityChart').getContext('2d');
+      liquidityChart = new Chart(liquidityCtx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            { label: 'Current Ratio', data: currentRatio },
+            { label: 'Quick Ratio', data: quickRatio },
+          ],
+        },
+      });
+
+      const growthCtx = document.getElementById('growthChart').getContext('2d');
+      growthChart = new Chart(growthCtx, {
+        type: 'line',
+        data: {
+          labels,
+          datasets: [
+            { label: 'Revenue YoY %', data: revYoY },
+            { label: 'Net Income YoY %', data: niYoY },
+          ],
+        },
+      });
+    }
+
+    companySelect.addEventListener('change', (e) => {
+      loadMetrics(e.target.value);
+    });
+
+    document.getElementById('explainerContent').innerHTML = `
+      <h3>Scheduling the pipeline monthly with n8n</h3>
+      <p>
+        In a production environment I would schedule this pipeline using <strong>n8n</strong>.
+        n8n provides a visual workflow editor, retry logic, and an easy way to integrate HTTP calls,
+        PostgreSQL, and notifications.
+      </p>
+      <p>The high-level monthly workflow would look like this:</p>
+      <ul>
+        <li><strong>Cron Trigger</strong>: runs on the 1st of every month at 02:00 UTC.</li>
+        <li><strong>PostgreSQL node</strong>: <code>SELECT id, symbol FROM companies</code>.</li>
+        <li><strong>Split In Batches</strong>: process a small batch of companies per execution.</li>
+        <li><strong>HTTP Request nodes</strong>: for each company, call Alpha Vantage for
+            income statement, balance sheet, and cash flow.</li>
+        <li><strong>Code node (JS)</strong>: transform the raw JSON into the normalized schema
+            used by the <code>financial_statements</code> table.</li>
+        <li><strong>PostgreSQL node</strong>: upsert rows into <code>financial_statements</code>
+            and recompute metrics into <code>financial_metrics</code>.</li>
+        <li><strong>Notification node</strong>: send a Slack/email summary with success/failure,
+            number of rows updated, and any errors.</li>
+      </ul>
+      <p>
+        A simple Linux <code>cron</code> job calling the Node script monthly would also work, but n8n
+        makes the process easier to monitor and maintain for a finance/ops team.
+      </p>
+
+      <h3>Handling Alpha Vantage API rate limits for 100+ companies</h3>
+      <p>
+        The free Alpha Vantage tier allows <strong>5 API calls per minute</strong> and
+        <strong>25 calls per day</strong>. Each company requires three calls
+        (income statement, balance sheet, cash flow), so 100 companies would need 300 calls.
+        To stay within the free limit I would spread refreshes across the month.
+      </p>
+      <ul>
+        <li>Add a <code>last_refreshed_at</code> column to the <code>companies</code> table.</li>
+        <li>Instead of refreshing all companies on the same day, refresh only a small batch daily
+            (for example, 8 companies/day = 24 calls/day).</li>
+        <li>Have a daily n8n workflow that selects companies whose
+            <code>last_refreshed_at</code> is older than ~30 days.</li>
+        <li>Process these companies in batches, adding a small delay between HTTP requests
+            to stay under 5 calls/minute.</li>
+        <li>If Alpha Vantage returns a <code>Note</code> or <code>Information</code> field,
+            treat that as a rate-limit warning, log the event, and retry later with backoff.</li>
+      </ul>
+      <p>
+        If the business later needs to refresh 100 companies on the same day, we can upgrade
+        the Alpha Vantage plan or add another data provider. The current design scales from
+        3 to 100+ companies simply by adjusting batch size and schedule.
+      </p>
+
+      <h3>How execs would access this data in Google Sheets</h3>
+      <p>
+        I would push curated metrics to <strong>Google Sheets</strong> using n8n,
+        instead of letting Sheets connect directly to PostgreSQL.
+      </p>
+      <p><strong>Recommended approach (Postgres → n8n → Google Sheets):</strong></p>
+      <ul>
+        <li>A scheduled n8n workflow runs daily or weekly.</li>
+        <li>It queries the <code>financial_metrics</code> table (joined with <code>companies</code>)
+            and returns a flat table like:
+            <code>(company_symbol, fiscal_year, metric_name, value)</code>.</li>
+        <li>It writes or overwrites a specific tab in a shared Google Sheet, e.g. a tab called
+            <code>Metrics</code>.</li>
+      </ul>
+      <p>
+        <strong>Pros:</strong> the database stays protected, execs see a clean, consistent dataset,
+        and we control both the shape and frequency of updates.
+      </p>
+      <p>
+        <strong>Cons:</strong> the data is not “real time to the second”, but for financial statements
+        a daily or monthly refresh is usually more than enough.
+      </p>
+
+      <h3>What breaks first and how I would monitor it</h3>
+      <p>
+        In practice, the most likely failure points are the external API, ETL jobs, and data quality.
+      </p>
+      <ul>
+        <li><strong>API layer (Alpha Vantage)</strong> – rate limits, network issues, or schema changes.</li>
+        <li><strong>ETL and storage</strong> – database connectivity errors, insert failures after schema changes,
+            or bugs in the transformation logic.</li>
+        <li><strong>Data quality</strong> – missing years, unexpected zeros, negative values, or inconsistent currencies.</li>
+      </ul>
+      <p><strong>Monitoring and alerting strategy:</strong></p>
+      <ul>
+        <li>Add an <code>etl_runs</code> table in PostgreSQL that stores:
+            <code>(id, run_at, company_id, status, error_message, rows_inserted)</code>.</li>
+        <li>Every n8n workflow run writes a record into <code>etl_runs</code>.</li>
+        <li>A separate lightweight check (another n8n workflow or a simple script) runs daily:
+          <ul>
+            <li>If no successful monthly run has occurred within the expected window, send a Slack/email alert.</li>
+            <li>If any run has <code>status = 'failed'</code>, send an alert with the error message.</li>
+          </ul>
+        </li>
+        <li>Whenever Alpha Vantage returns a <code>Note</code> or <code>Information</code> field,
+            treat that as a controlled error and log it, instead of silently ignoring it.</li>
+      </ul>
+      <p><strong>Basic bad data detection:</strong></p>
+      <ul>
+        <li>Ensure key fields like <code>totalRevenue</code> and <code>netIncome</code> are not null
+            for years used in metrics.</li>
+        <li>Flag anomalies where revenue or net income change by more than a threshold
+            (for example, ±80% YoY) and store these in a <code>data_anomalies</code> table.</li>
+        <li>Check that reported currency is consistent per company over time.</li>
+      </ul>
+      <p>
+        These checks provide early warning if something changes in the upstream API, if the ETL starts failing,
+        or if the financial data suddenly looks suspicious. That makes the pipeline safer to rely on
+        for executive-level financial reporting.
+      </p>
+    `;
+
+    loadCompanies();
+  </script>
+</body>
+</html>
